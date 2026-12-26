@@ -52,7 +52,9 @@ export default function Login({ onLogin }: { onLogin: (profile: UserProfile) => 
       onLogin(profile);
     } catch (error: any) {
       const code = String(error?.code || "");
-      if (code.includes("auth/invalid-credential")) setErr("E-mail ou mot de passe incorrect.");
+      if (code === "sania/en-attente") setErr("Compte créé. L'administrateur doit l'autoriser avant votre première connexion.");
+      else if (code === "sania/non-autorise") setErr("Ce compte n'est pas autorisé. Contactez l'administrateur.");
+      else if (code.includes("auth/invalid-credential")) setErr("E-mail ou mot de passe incorrect.");
       else if (code.includes("auth/email-already-in-use")) setErr("Cette adresse e-mail est déjà utilisée.");
       else if (code.includes("auth/weak-password")) setErr("Le mot de passe est trop faible.");
       else setErr("Connexion Firebase impossible. Vérifiez la configuration Firebase et votre connexion Internet.");
@@ -156,7 +158,7 @@ export default function Login({ onLogin }: { onLogin: (profile: UserProfile) => 
                 {loading ? "Connexion..." : mode === "create" ? "Créer le compte" : "Se connecter"}
               </button>
               <p className="text-center text-xs leading-5 text-slate-400">
-                Le premier compte créé devient administrateur.
+                L'accès est réservé aux comptes autorisés par l'administrateur.
               </p>
             </form>
           </>

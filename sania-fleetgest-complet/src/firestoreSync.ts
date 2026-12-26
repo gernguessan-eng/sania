@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { collection, deleteDoc, doc, getDocs, setDoc } from "firebase/firestore";
 import { db, authReady } from "./firebase";
+import { peutEcrire, peutSupprimer, signalerRefus } from "./permissions";
 
 /**
  * Synchronise un tableau d'état React avec une collection Firestore.
@@ -37,7 +38,7 @@ export function useFirestoreCollection<T extends { id: string }>(
         if (cancelled) return;
         const snap = await getDocs(collection(db, collectionName));
         if (cancelled) return;
-        if (snap.empty) {
+        if (snap.empty && peutEcrire(collectionName)) {
           // Première utilisation : on amorce Firestore avec les données de démonstration
           await Promise.all(initialData.map((item) => setDoc(doc(db, collectionName, item.id), item as any)));
           lastSyncedRef.current = initialData;
@@ -57,10 +58,31 @@ export function useFirestoreCollection<T extends { id: string }>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collectionName]);
 
+  // Si le serveur refuse une écriture (droits retirés en cours de session, par exemple),
+  // on prévient l'utilisateur et on réaffiche les données réellement enregistrées.
+  const recharger = async () => {
+    signalerRefus();
+    try {
+      const snap = await getDocs(collection(db, collectionName));
+      const reel = snap.docs.map((d) => d.data() as T);
+      lastSyncedRef.current = reel;
+      setItemsState(reel);
+    } catch (err) {
+      console.error(`[Firestore] Rechargement impossible de "${collectionName}".`, err);
+    }
+  };
+
   const setItems = (updater: T[] | ((prev: T[]) => T[])) => {
     setItemsState((prev) => {
       const next = typeof updater === "function" ? (updater as (prev: T[]) => T[])(prev) : updater;
-      syncToFirestore(collectionName, lastSyncedRef.current, next);
+      const { toDelete, toWrite } = differences(lastSyncedRef.current, next);
+      // Contrôle du rôle AVANT d'afficher le changement (les règles Firestore restent la
+      // protection réelle, côté serveur).
+      if ((toDelete.length > 0 && !peutSupprimer()) || (toWrite.length > 0 && !peutEcrire(collectionName))) {
+        signalerRefus();
+        return prev;
+      }
+      syncToFirestore(collectionName, toDelete, toWrite, recharger);
       lastSyncedRef.current = next;
       return next;
     });
@@ -69,27 +91,33 @@ export function useFirestoreCollection<T extends { id: string }>(
   return [items, setItems, loaded];
 }
 
-// Calcule la différence entre deux états d'une collection et répercute uniquement
-// les documents ajoutés/modifiés (écriture) ou disparus (suppression) vers Firestore.
-async function syncToFirestore<T extends { id: string }>(collectionName: string, prev: T[], next: T[]) {
+// Calcule les documents ajoutés/modifiés (à écrire) et disparus (à supprimer).
+function differences<T extends { id: string }>(prev: T[], next: T[]) {
   const prevById = new Map(prev.map((item) => [item.id, item]));
   const nextIds = new Set(next.map((item) => item.id));
-
   const toDelete = prev.filter((item) => !nextIds.has(item.id));
   const toWrite = next.filter((item) => {
     const old = prevById.get(item.id);
     return !old || JSON.stringify(old) !== JSON.stringify(item);
   });
+  return { toDelete, toWrite };
+}
 
+async function syncToFirestore<T extends { id: string }>(
+  collectionName: string,
+  toDelete: T[],
+  toWrite: T[],
+  onRefus: () => void
+) {
   if (toDelete.length === 0 && toWrite.length === 0) return;
 
-  try {
-    await authReady;
-    await Promise.all([
-      ...toDelete.map((item) => deleteDoc(doc(db, collectionName, item.id))),
-      ...toWrite.map((item) => setDoc(doc(db, collectionName, item.id), item as any)),
-    ]);
-  } catch (err) {
-    console.error(`[Firestore] Échec de la synchronisation de "${collectionName}".`, err);
-  }
+  await authReady;
+  const resultats = await Promise.allSettled([
+    ...toDelete.map((item) => deleteDoc(doc(db, collectionName, item.id))),
+    ...toWrite.map((item) => Promise.resolve().then(() => setDoc(doc(db, collectionName, item.id), item as any))),
+  ]);
+  const echecs = resultats.filter((r): r is PromiseRejectedResult => r.status === "rejected");
+  if (echecs.length === 0) return;
+  console.error(`[Firestore] Échec de la synchronisation de "${collectionName}".`, echecs[0].reason);
+  if (echecs.some((r) => r.reason?.code === "permission-denied")) onRefus();
 }

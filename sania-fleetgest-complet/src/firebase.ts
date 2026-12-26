@@ -3,16 +3,16 @@ import { getFirestore } from "firebase/firestore";
 import { getAuth, onAuthStateChanged } from "firebase/auth";
 import { getStorage } from "firebase/storage";
 
-// ⚠️ Remplacez les valeurs ci-dessous par celles de VOTRE projet Firebase FleetGest
-// (Console Firebase → ⚙️ Paramètres du projet → Vos applications → Config SDK).
-// Ces informations ne sont pas secrètes : elles identifient votre projet, pas vos données.
+// Projet Firebase propre à SANIA (indépendant des autres versions de FleetGest).
+// Ces valeurs identifient le projet, elles ne sont pas secrètes : la protection des
+// données repose sur firestore.rules, storage.rules et la collection "autorisations".
 const firebaseConfig = {
-  apiKey: "AIzaSyA4Zvh53bU16RgzR2gFjLFK1-Yq2GesWGo",
-  authDomain: "g4sfleetgest.firebaseapp.com",
-  projectId: "g4sfleetgest",
-  storageBucket: "g4sfleetgest.firebasestorage.app",
-  messagingSenderId: "654300641308",
-  appId: "1:654300641308:web:ae177a6083788628b347d9",
+  apiKey: "AIzaSyDkGhwcLwRZUYy9YtBi_IL7ANiSi9NP9t8",
+  authDomain: "saniafleetgest.firebaseapp.com",
+  projectId: "saniafleetgest",
+  storageBucket: "saniafleetgest.firebasestorage.app",
+  messagingSenderId: "135571722321",
+  appId: "1:135571722321:web:96f4f81d9dcf2617a8a870",
 };
 
 export const firebaseApp = initializeApp(firebaseConfig);
