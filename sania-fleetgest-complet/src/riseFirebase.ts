@@ -2,9 +2,9 @@ import { initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
 import { getAuth, signInAnonymously, onAuthStateChanged } from "firebase/auth";
 
-// Connexion à un SECOND projet Firebase, séparé de celui d'AtelierGest, utilisé
+// Connexion à un SECOND projet Firebase, séparé de celui de FleetGest SANIA, utilisé
 // uniquement pour signaler à "RISE Presence" (tableau de bord de suivi des
-// connexions) qui est actuellement connecté dans AtelierGest.
+// connexions) qui est actuellement connecté dans FleetGest SANIA.
 //
 // Ces informations ne sont pas secrètes : elles identifient le projet, pas vos
 // données. Source : Console Firebase → riseappli-prod → Paramètres du projet.
@@ -18,7 +18,7 @@ const riseFirebaseConfig = {
 };
 
 // Le second argument ("rise") donne un nom distinct à cette instance Firebase,
-// pour qu'elle cohabite sans conflit avec celle d'AtelierGest (ateliergest-prod).
+// pour qu'elle cohabite sans conflit avec celle de FleetGest SANIA (saniafleetgest).
 const riseApp = initializeApp(riseFirebaseConfig, "rise");
 export const riseDb = getFirestore(riseApp);
 const riseAuth = getAuth(riseApp);

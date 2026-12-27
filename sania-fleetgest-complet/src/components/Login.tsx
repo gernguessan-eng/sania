@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import { loginWithEmail, registerWithEmail, resetPassword, type UserProfile } from "../authService";
+import { loginWithEmail, registerWithEmail, lireProblemeSession, resetPassword, type UserProfile } from "../authService";
+import { messageErreur } from "../erreursFirebase";
 
 const inputCls =
   "mt-1 h-11 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500";
@@ -9,7 +10,10 @@ export default function Login({ onLogin }: { onLogin: (profile: UserProfile) => 
   const [email, setEmail] = useState("");
   const [pwd, setPwd] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(() => {
+    const probleme = lireProblemeSession();
+    return probleme ? messageErreur(probleme) : "";
+  });
   const [mode, setMode] = useState<"login" | "create">("login");
   const [loading, setLoading] = useState(false);
   const [showPwd, setShowPwd] = useState(false);
@@ -51,11 +55,7 @@ export default function Login({ onLogin }: { onLogin: (profile: UserProfile) => 
           : await loginWithEmail(email.trim(), pwd);
       onLogin(profile);
     } catch (error: any) {
-      const code = String(error?.code || "");
-      if (code.includes("auth/invalid-credential")) setErr("E-mail ou mot de passe incorrect.");
-      else if (code.includes("auth/email-already-in-use")) setErr("Cette adresse e-mail est déjà utilisée.");
-      else if (code.includes("auth/weak-password")) setErr("Le mot de passe est trop faible.");
-      else setErr("Connexion Firebase impossible. Vérifiez la configuration Firebase et votre connexion Internet.");
+      setErr(messageErreur(error));
     } finally {
       setLoading(false);
     }
@@ -156,7 +156,7 @@ export default function Login({ onLogin }: { onLogin: (profile: UserProfile) => 
                 {loading ? "Connexion..." : mode === "create" ? "Créer le compte" : "Se connecter"}
               </button>
               <p className="text-center text-xs leading-5 text-slate-400">
-                Le premier compte créé devient administrateur.
+                L'accès est réservé aux comptes autorisés par l'administrateur.
               </p>
             </form>
           </>
