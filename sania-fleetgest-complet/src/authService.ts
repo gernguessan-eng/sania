@@ -4,20 +4,15 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
-  updateProfile,
   type User,
 } from "firebase/auth";
 import { doc, getDoc, serverTimestamp, setDoc } from "firebase/firestore";
 import { auth, db } from "./firebase";
-import { definirRole, type UserRole } from "./permissions";
 import { signalPresenceConnected, signalPresenceDisconnected } from "./risePresenceSync";
 
 const USERS_COLLECTION = "users";
-// Liste des comptes autorisés, gérée UNIQUEMENT depuis la console Firebase.
-// Identifiant du document = UID du compte ; champs : role (texte), actif (booléen), nom (facultatif).
-const AUTORISATIONS_COLLECTION = "autorisations";
 
-export type { UserRole };
+export type UserRole = "Administrateur" | "Agent" | "Client";
 
 export interface UserProfile {
   uid: string;
@@ -26,96 +21,62 @@ export interface UserProfile {
   displayName: string;
 }
 
-function estUnRole(role: unknown): role is UserRole {
-  return role === "Administrateur" || role === "Agent" || role === "Client";
+function normalizeRole(role?: string): UserRole {
+  if (role === "Administrateur" || role === "Agent" || role === "Client") return role;
+  return "Client";
 }
 
-function erreur(code: string) {
-  return Object.assign(new Error(code), { code });
-}
-
-// Renvoie null si le compte n'est pas autorisé.
-async function lireProfil(user: User): Promise<UserProfile | null> {
-  const autorisation = (await getDoc(doc(db, AUTORISATIONS_COLLECTION, user.uid))).data();
-  const role = autorisation?.role;
-  if (!autorisation || autorisation.actif !== true || !estUnRole(role)) {
-    definirRole(null);
-    return null;
-  }
-  definirRole(role);
-
+async function readOrCreateProfile(user: User): Promise<UserProfile> {
   const ref = doc(db, USERS_COLLECTION, user.uid);
   const snap = await getDoc(ref);
-  const data = snap.data();
-  const profile: UserProfile = {
-    uid: user.uid,
-    email: user.email || "",
-    role,
-    displayName: String(autorisation.nom || data?.displayName || user.displayName || user.email || ""),
-  };
   if (!snap.exists()) {
-    await setDoc(ref, { ...profile, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
-  } else if (data?.role !== role || data?.displayName !== profile.displayName) {
-    await setDoc(ref, { ...profile, updatedAt: serverTimestamp() }, { merge: true });
+    const fallback: UserProfile = {
+      uid: user.uid,
+      email: user.email || "",
+      role: "Administrateur", // premier compte créé = administrateur par défaut
+      displayName: user.displayName || user.email || "",
+    };
+    await setDoc(ref, { ...fallback, createdAt: serverTimestamp(), updatedAt: serverTimestamp() }, { merge: true });
+    return fallback;
   }
-  return profile;
+  const data = snap.data();
+  return {
+    uid: user.uid,
+    email: user.email || String(data?.email || ""),
+    role: normalizeRole(data?.role),
+    displayName: String(data?.displayName || user.displayName || user.email || ""),
+  };
 }
 
-// La connexion et l'observateur de session partagent la même lecture en cours.
-const lecturesEnCours = new Map<string, Promise<UserProfile | null>>();
-function chargerProfil(user: User): Promise<UserProfile | null> {
-  let lecture = lecturesEnCours.get(user.uid);
-  if (!lecture) {
-    lecture = lireProfil(user).finally(() => lecturesEnCours.delete(user.uid));
-    lecturesEnCours.set(user.uid, lecture);
-  }
-  return lecture;
-}
-
-// L'inscription crée le compte mais ne donne aucun accès : l'administrateur doit
-// l'ajouter à la collection "autorisations".
-export async function registerWithEmail(email: string, password: string, displayName: string): Promise<UserProfile> {
+export async function registerWithEmail(email: string, password: string, displayName: string) {
   const cred = await createUserWithEmailAndPassword(auth, email, password);
-  try {
-    await updateProfile(cred.user, { displayName });
-  } finally {
-    await signOut(auth);
-  }
-  throw erreur("sania/en-attente");
+  const profile = await readOrCreateProfile(cred.user);
+  const finalProfile = { ...profile, displayName: displayName || profile.displayName };
+  await setDoc(doc(db, USERS_COLLECTION, cred.user.uid), { displayName: finalProfile.displayName }, { merge: true });
+  signalPresenceConnected(finalProfile.displayName, finalProfile.email, finalProfile.role);
+  return finalProfile;
 }
 
 export async function loginWithEmail(email: string, password: string) {
   const cred = await signInWithEmailAndPassword(auth, email, password);
-  const profile = await chargerProfil(cred.user);
-  if (!profile) {
-    await signOut(auth);
-    throw erreur("sania/non-autorise");
-  }
-  signalPresenceConnected(profile.uid, profile.displayName, profile.email, profile.role);
+  const profile = await readOrCreateProfile(cred.user);
+  signalPresenceConnected(profile.displayName, profile.email, profile.role);
   return profile;
 }
 
 export function observeAuth(callback: (profile: UserProfile | null) => void) {
   return onAuthStateChanged(auth, async (user) => {
     if (!user) {
-      definirRole(null);
       callback(null);
       return;
     }
-    try {
-      const profile = await chargerProfil(user);
-      if (!profile) {
-        await signOut(auth);
-        callback(null);
-        return;
-      }
-      callback(profile);
-      // Re-signale la présence aussi pour une session restaurée au rechargement de page.
-      signalPresenceConnected(profile.uid, profile.displayName, profile.email, profile.role);
-    } catch (err) {
-      console.error("[Accès] Vérification du compte impossible :", err);
-      callback(null);
-    }
+    const profile = await readOrCreateProfile(user);
+    callback(profile);
+    // Re-signale la présence à chaque changement d'état d'authentification, y compris une
+    // session restaurée automatiquement au rechargement de page (pas seulement lors d'un
+    // clic explicite sur "Se connecter") : sinon RISE Presence peut rester bloqué sur
+    // "Déconnecté" alors que l'utilisateur est bel et bien actif dans FleetGest.
+    signalPresenceConnected(profile.displayName, profile.email, profile.role);
   });
 }
 
@@ -126,6 +87,6 @@ export async function resetPassword(email: string) {
 }
 
 export async function logout(profile: UserProfile | null) {
-  if (profile) signalPresenceDisconnected(profile.uid);
+  if (profile) signalPresenceDisconnected(profile.displayName);
   return signOut(auth);
 }
